@@ -1,84 +1,117 @@
-name: Build MINE MC Launcher APK
+name: MINE MC Launcher APK Build
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+      - master
 
 permissions:
   contents: read
 
 jobs:
-  android-arm64:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+  build:
+    runs-on: ubuntu-22.04
 
     steps:
-      - name: Download launcher source
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip zip curl git build-essential pkg-config libssl-dev cmake ninja-build
+
+      - name: Download Source ZIP
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p source-download
 
           gh release download v1.0 \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern "MINE_MC_Launcher_Source_Draft.zip" \
             --dir source-download
 
-          unzip -q source-download/MINE_MC_Launcher_Source_Draft.zip -d source
+          ZIP_FILE=$(find source-download -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
-      - name: Set up Python
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP file found in Release v1.0"
+            exit 1
+          fi
+
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+      - name: Find Launcher Source
+        run: |
+          BUILD_SCRIPT=$(find source -type f -path "*/packaging/android/build_apk.py" -print -quit)
+
+          if [ -z "$BUILD_SCRIPT" ]; then
+            echo "ERROR: build_apk.py not found"
+            find source -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR="${BUILD_SCRIPT%/packaging/android/build_apk.py}"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
-      - name: Set up Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: "17"
 
-      - name: Install Android SDK
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            "build-tools;35.0.0" \
-            "platforms;android-36" \
-            "ndk;28.2.13676358" > /dev/null
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Install Rust
-        working-directory: source/MINE-MC-LAUNCHER
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Cargo NDK
+        run: cargo install cargo-ndk --locked
+
+      - name: Install Python Dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          bash tools/ci/rustup_install.sh \
-            --profile minimal \
-            --component rust-src \
-            --target aarch64-linux-android
+          python -m pip install --upgrade pip setuptools wheel
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          fi
 
-          cargo install cargo-ndk --version 3.5.4 --locked
-
-      - name: Prepare Android SDK
-        working-directory: source/MINE-MC-LAUNCHER
+      - name: Build Android APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          python3 tools/android_native_sdk.py prepare
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick
 
-      - name: Build MINE MC APK
-        working-directory: source/MINE-MC-LAUNCHER
-        env:
-          ABI: arm64-v8a
-          PROFILE: quick
-          HORIZON_ANDROID_KEY_ALIAS: horizon-debug
-          HORIZON_ANDROID_STORE_PASSWORD: android
-          HORIZON_ANDROID_KEY_PASSWORD: android
-          HORIZON_CURSEFORGE_API_KEY: ${{ secrets.HORIZON_CURSEFORGE_API_KEY }}
+      - name: Collect APK
         run: |
-          python3 packaging/android/build_apk.py \
-            --abi arm64-v8a \
-            --profile quick
+          mkdir -p output
+          find "$PROJECT_DIR" -type f -name "*.apk" -exec cp {} output/ \;
+
+          if [ -z "$(ls -A output)" ]; then
+            echo "ERROR: No APK generated"
+            exit 1
+          fi
+
+          ls -lh output
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: MINE-MC-LAUNCHER-APK
-          path: source/MINE-MC-LAUNCHER/target/android/*.apk
+          name: MINE-MC-Launcher-APK
+          path: output/*.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
