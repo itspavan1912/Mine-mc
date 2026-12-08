@@ -3,7 +3,8 @@ name: Build MINE MC Launcher APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -14,39 +15,18 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download launcher source from Release
+      - name: Download launcher source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p source-download
+
           gh release download v1.0 \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "MINE_MC_Launcher_Source_Draft.zip" \
             --dir source-download
 
           unzip -q source-download/MINE_MC_Launcher_Source_Draft.zip -d source
-
-      - name: Fix Android Java resource package
-        run: |
-          cd source/MINE-MC-LAUNCHER
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("packaging/android/build_apk.py")
-          s = p.read_text()
-
-          old = '"--custom-package", "com.minemc.launcher"'
-          new = '"--custom-package", "io.github.juanluci.starling"'
-
-          if old not in s:
-              raise SystemExit("Expected package setting was not found.")
-
-          p.write_text(s.replace(old, new, 1))
-          print("Android resource package fixed.")
-          PY
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -76,11 +56,12 @@ jobs:
 
           cargo install cargo-ndk --version 3.5.4 --locked
 
-      - name: Prepare native SDK
+      - name: Prepare Android SDK
         working-directory: source/MINE-MC-LAUNCHER
-        run: python3 tools/android_native_sdk.py prepare
+        run: |
+          python3 tools/android_native_sdk.py prepare
 
-      - name: Build APK
+      - name: Build MINE MC APK
         working-directory: source/MINE-MC-LAUNCHER
         env:
           ABI: arm64-v8a
@@ -88,6 +69,7 @@ jobs:
           HORIZON_ANDROID_KEY_ALIAS: horizon-debug
           HORIZON_ANDROID_STORE_PASSWORD: android
           HORIZON_ANDROID_KEY_PASSWORD: android
+          HORIZON_CURSEFORGE_API_KEY: ${{ secrets.HORIZON_CURSEFORGE_API_KEY }}
         run: |
           python3 packaging/android/build_apk.py \
             --abi arm64-v8a \
