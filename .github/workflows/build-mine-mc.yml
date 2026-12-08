@@ -1,0 +1,86 @@
+name: Build MINE MC Launcher APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  android-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download source ZIP from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/mine-mc-source
+          gh release download v1.0 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'MINE_MC_Launcher_Source_Draft.zip' \
+            --dir /tmp/mine-mc-source
+
+          unzip -q /tmp/mine-mc-source/MINE_MC_Launcher_Source_Draft.zip -d .
+
+          test -f MINE-MC-LAUNCHER/Cargo.toml
+          test -f MINE-MC-LAUNCHER/packaging/android/build_apk.py
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" \
+            "platforms;android-36" \
+            "ndk;28.2.13676358" > /dev/null
+
+      - name: Install Rust toolchain
+        working-directory: MINE-MC-LAUNCHER
+        run: |
+          bash tools/ci/rustup_install.sh \
+            --profile minimal \
+            --component rust-src \
+            --target aarch64-linux-android
+
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - name: Prepare native SDK
+        working-directory: MINE-MC-LAUNCHER
+        run: python3 tools/android_native_sdk.py prepare
+
+      - name: Build MINE MC APK
+        working-directory: MINE-MC-LAUNCHER
+        env:
+          ABI: arm64-v8a
+          PROFILE: quick
+          HORIZON_ANDROID_KEY_ALIAS: horizon-debug
+          HORIZON_ANDROID_STORE_PASSWORD: android
+          HORIZON_ANDROID_KEY_PASSWORD: android
+        run: |
+          python3 packaging/android/build_apk.py \
+            --abi arm64-v8a \
+            --profile quick
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MINE-MC-LAUNCHER-APK-arm64
+          path: MINE-MC-LAUNCHER/target/android/*.apk
+          if-no-files-found: error
+          retention-days: 30
