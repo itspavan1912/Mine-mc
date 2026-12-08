@@ -23,7 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y unzip zip curl git build-essential pkg-config libssl-dev cmake ninja-build
 
-      - name: Download Source ZIP
+      - name: Download Launcher Source
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -36,25 +36,27 @@ jobs:
           ZIP_FILE=$(find source-download -maxdepth 1 -type f -iname "*.zip" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP file found in Release v1.0"
+            echo "ERROR: Source ZIP not found in release v1.0"
             exit 1
           fi
 
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
-      - name: Find Launcher Source
+      - name: Locate Launcher Source
         run: |
           BUILD_SCRIPT=$(find source -type f -path "*/packaging/android/build_apk.py" -print -quit)
 
           if [ -z "$BUILD_SCRIPT" ]; then
             echo "ERROR: build_apk.py not found"
-            find source -maxdepth 4 -type f | head -100
+            find source -maxdepth 5 -type f | head -100
             exit 1
           fi
 
           PROJECT_DIR="${BUILD_SCRIPT%/packaging/android/build_apk.py}"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Found source: $PROJECT_DIR"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -69,10 +71,21 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+
+      - name: Accept Android Licenses
+        run: |
+          yes | sdkmanager --licenses || true
 
       - name: Install Android SDK and NDK
         run: |
-          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.2.13676358"
+
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Setup Rust
@@ -81,12 +94,14 @@ jobs:
           targets: aarch64-linux-android
 
       - name: Install Cargo NDK
-        run: cargo install cargo-ndk --locked
+        run: |
+          cargo install cargo-ndk --locked
 
       - name: Install Python Dependencies
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           python -m pip install --upgrade pip setuptools wheel
+
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           fi
@@ -94,15 +109,19 @@ jobs:
       - name: Build Android APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick
+          python3 packaging/android/build_apk.py \
+            --abi arm64-v8a \
+            --profile quick
 
       - name: Collect APK
         run: |
           mkdir -p output
-          find "$PROJECT_DIR" -type f -name "*.apk" -exec cp {} output/ \;
+
+          find "$PROJECT_DIR" -type f -name "*.apk" \
+            -exec cp {} output/ \;
 
           if [ -z "$(ls -A output)" ]; then
-            echo "ERROR: No APK generated"
+            echo "ERROR: APK was not generated"
             exit 1
           fi
 
