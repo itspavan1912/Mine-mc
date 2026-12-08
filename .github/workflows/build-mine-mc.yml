@@ -56,8 +56,6 @@ jobs:
           PROJECT_DIR="${BUILD_SCRIPT%/packaging/android/build_apk.py}"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Found source: $PROJECT_DIR"
-
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -92,6 +90,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+          components: rust-src
 
       - name: Install Cargo NDK
         run: |
@@ -109,6 +108,7 @@ jobs:
       - name: Build Android APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          rustup component add rust-src
           python3 packaging/android/build_apk.py \
             --abi arm64-v8a \
             --profile quick
